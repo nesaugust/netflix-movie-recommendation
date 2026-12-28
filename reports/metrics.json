@@ -1,0 +1,12 @@
+{
+  "movies": 9512,
+  "random": 0.139,
+  "plot_only": 0.273,
+  "plot_and_genre": 0.355,
+  "validation": {
+    "titles are unique": true,
+    "every movie has an overview and genre": true,
+    "ratings are between 0 and 10": true,
+    "vote counts are not negative": true
+  }
+}
