@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import linear_kernel
+
+from recommender import Recommender, load_movies, weighted_rating
 
 st.set_page_config(
     page_title="Netflix Movie Recommendation App",
@@ -212,21 +212,19 @@ button[data-baseweb="tab"] {
 # =========================
 # LOAD DATA
 # =========================
-df = pd.read_csv("clean_movies.csv")
+@st.cache_data
+def load_data():
+    movies = load_movies()
+    movies["Weighted_Rating"] = weighted_rating(movies)
+    return movies
 
-df = df.dropna(subset=["Title", "Overview", "Genre"])
-df["Title"] = df["Title"].astype(str)
-df["Overview"] = df["Overview"].astype(str)
-df["Genre"] = df["Genre"].astype(str)
 
-if "Vote_Average" in df.columns:
-    df["Vote_Average"] = pd.to_numeric(df["Vote_Average"], errors="coerce")
+@st.cache_resource
+def load_recommender():
+    return Recommender(load_data())
 
-if "Popularity" in df.columns:
-    df["Popularity"] = pd.to_numeric(df["Popularity"], errors="coerce")
 
-# Fix duplicate title error
-df = df.drop_duplicates(subset=["Title"]).reset_index(drop=True)
+df = load_data()
 
 # =========================
 # LANGUAGE MAPPING
@@ -262,30 +260,6 @@ all_genres = sorted(
         for genre in genres.split(",")
     )
 )
-
-# =========================
-# MODEL
-# =========================
-df["Content"] = df["Overview"].str.lower() + " " + df["Genre"].str.lower()
-
-tfidf = TfidfVectorizer(stop_words="english", max_features=3000)
-tfidf_matrix = tfidf.fit_transform(df["Content"])
-
-indices = pd.Series(df.index, index=df["Title"]).drop_duplicates()
-
-def recommend_movies(title, num_recommendations=5):
-    if title not in indices:
-        return pd.DataFrame()
-
-    idx = int(indices[title])
-    sim_scores = linear_kernel(tfidf_matrix[idx], tfidf_matrix).flatten()
-    sim_scores[idx] = -1
-
-    top_indices = sim_scores.argsort()[-num_recommendations:][::-1]
-
-    results = df.iloc[top_indices].copy()
-    results["Similarity_Score"] = sim_scores[top_indices]
-    return results
 
 # =========================
 # SIDEBAR
@@ -467,7 +441,8 @@ with tab1:
             if not movie_title:
                 st.warning("Please choose a movie first.")
             else:
-                recommendations = recommend_movies(movie_title, num_recommendations)
+                recommendations = load_recommender().recommend(movie_title, num_recommendations)
+                recommendations["Language_Full"] = df.loc[recommendations.index, "Language_Full"]
 
                 st.markdown(f"### Recommendations for: <span style='color:#E50914'>{movie_title}</span>", unsafe_allow_html=True)
 
@@ -485,7 +460,7 @@ with tab1:
                         st.write(f"**Genre:** {row['Genre']}")
                         st.write(f"**Language:** {row['Language_Full']}")
                         st.write(f"**Rating:** {row['Vote_Average']} ⭐")
-                        st.write(f"**Similarity:** {row['Similarity_Score'] * 100:.1f}% Match")
+                        st.write(f"**Similarity:** {row['Similarity_Score'] * 100:.1f}% text similarity")
                         st.write(row["Overview"])
 
                     st.markdown("</div>", unsafe_allow_html=True)
@@ -513,7 +488,7 @@ with tab2:
             st.write(f"**Genre:** {row['Genre']}")
             st.write(f"**Language:** {row['Language_Full']}")
             st.write(f"**Popularity:** {row['Popularity']}")
-            st.write(f"**Rating:** {row['Vote_Average']} ⭐")
+            st.write(f"**Rating:** {row['Vote_Average']} ⭐ ({row['Vote_Count']:,.0f} votes)")
             st.write(row["Overview"])
 
         st.markdown("</div>", unsafe_allow_html=True)
@@ -524,7 +499,8 @@ with tab2:
 with tab3:
     st.subheader("⭐ Top Rated Movies")
 
-    top_rated = filtered_df.sort_values("Vote_Average", ascending=False).head(10)
+    # Weighted by number of votes, so one 10/10 vote cannot top the list.
+    top_rated = filtered_df.sort_values("Weighted_Rating", ascending=False).head(10)
 
     for _, row in top_rated.iterrows():
         st.markdown('<div class="movie-card">', unsafe_allow_html=True)
@@ -538,7 +514,7 @@ with tab3:
             st.markdown(f"### {row['Title']}")
             st.write(f"**Genre:** {row['Genre']}")
             st.write(f"**Language:** {row['Language_Full']}")
-            st.write(f"**Rating:** {row['Vote_Average']} ⭐")
+            st.write(f"**Rating:** {row['Vote_Average']} ⭐ ({row['Vote_Count']:,.0f} votes)")
             st.write(row["Overview"])
 
         st.markdown("</div>", unsafe_allow_html=True)
